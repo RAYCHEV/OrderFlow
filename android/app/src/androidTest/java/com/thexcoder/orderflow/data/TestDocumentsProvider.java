@@ -60,7 +60,8 @@ public final class TestDocumentsProvider extends DocumentsProvider {
         values.put(Document.COLUMN_DISPLAY_NAME, target.getName());
         values.put(Document.COLUMN_MIME_TYPE, target.isDirectory() ? Document.MIME_TYPE_DIR : "application/octet-stream");
         values.put(Document.COLUMN_FLAGS, Document.FLAG_SUPPORTS_DELETE | Document.FLAG_SUPPORTS_RENAME |
-            (target.isDirectory() ? Document.FLAG_DIR_SUPPORTS_CREATE : Document.FLAG_SUPPORTS_WRITE));
+            (target.isDirectory() ? (target.getName().startsWith("readonly-") ? 0 : Document.FLAG_DIR_SUPPORTS_CREATE)
+                : Document.FLAG_SUPPORTS_WRITE));
         values.put(Document.COLUMN_SIZE, target.length());
         values.put(Document.COLUMN_LAST_MODIFIED, target.lastModified());
         MatrixCursor.RowBuilder row = cursor.newRow();
@@ -109,6 +110,9 @@ public final class TestDocumentsProvider extends DocumentsProvider {
             throw new FileNotFoundException("Unsafe fixture name");
         }
         File target = new File(file(parentDocumentId), displayName);
+        if (target.getParentFile().getName().startsWith("readonly-")) {
+            throw new FileNotFoundException("Fixture folder is read-only");
+        }
         try {
             boolean created = Document.MIME_TYPE_DIR.equals(mimeType) ? target.mkdir() : target.createNewFile();
             if (!created) throw new FileNotFoundException("Fixture already exists: " + displayName);

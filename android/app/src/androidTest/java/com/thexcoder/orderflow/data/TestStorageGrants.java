@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
+import androidx.test.platform.app.InstrumentationRegistry;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -21,7 +22,8 @@ public final class TestStorageGrants {
         AtomicInteger result = new AtomicInteger(Activity.RESULT_CANCELED);
         AtomicReference<String> description = new AtomicReference<>("No grant response");
         Intent request = new Intent();
-        request.setComponent(new ComponentName("com.thexcoder.orderflow.test", TestStorageGrantReceiver.class.getName()));
+        String testPackage = InstrumentationRegistry.getInstrumentation().getContext().getPackageName();
+        request.setComponent(new ComponentName(testPackage, TestStorageGrantReceiver.class.getName()));
         request.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES | Intent.FLAG_RECEIVER_FOREGROUND);
         request.putExtra("treeUri", treeUri);
         context.sendOrderedBroadcast(request, null, new BroadcastReceiver() {

@@ -26,14 +26,24 @@ class OfflineBarcodeTest {
             PackageManager.PERMISSION_DENIED,
             target.packageManager.checkPermission(Manifest.permission.INTERNET, target.packageName)
         )
-        val bitmap = instrumentation.context.assets.open("test-user-001-qr.png").use {
-            requireNotNull(BitmapFactory.decodeStream(it)) { "QR fixture is missing or invalid" }
+        assertDecodes("test-user-001-qr.png", "TEST-USER-001", Barcode.FORMAT_QR_CODE)
+    }
+
+    @Test fun bundledModelDecodesCode128() =
+        assertDecodes("employee-code-128.png", "EMP-C128", Barcode.FORMAT_CODE_128)
+
+    @Test fun bundledModelDecodesCode39() =
+        assertDecodes("employee-code-39.png", "EMP-C39", Barcode.FORMAT_CODE_39)
+
+    private fun assertDecodes(fixture: String, value: String, format: Int) {
+        val bitmap = InstrumentationRegistry.getInstrumentation().context.assets.open(fixture).use {
+            requireNotNull(BitmapFactory.decodeStream(it)) { "Invalid barcode fixture $fixture" }
         }
         val scanner = BarcodeScanning.getClient()
         try {
             val results = Tasks.await(scanner.process(InputImage.fromBitmap(bitmap, 0)), 30, TimeUnit.SECONDS)
-            assertTrue("Bundled model did not recognize the employee fixture", results.any {
-                it.rawValue == "TEST-USER-001" && it.format == Barcode.FORMAT_QR_CODE
+            assertTrue("Bundled model did not recognize $fixture", results.any {
+                it.rawValue == value && it.format == format
             })
         } finally {
             scanner.close()

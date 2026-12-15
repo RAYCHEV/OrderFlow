@@ -16,7 +16,9 @@ public final class TestStorageGrantReceiver extends BroadcastReceiver {
                 !DocumentsContract.isTreeUri(tree)) throw new IllegalArgumentException("Unexpected fixture URI");
             String id = DocumentsContract.getTreeDocumentId(tree);
             if (!id.equals("root") && !id.startsWith("root/")) throw new IllegalArgumentException("Invalid fixture root");
-            context.grantUriPermission("com.thexcoder.orderflow", tree,
+            String testPackage = context.getPackageName();
+            if (!testPackage.endsWith(".test")) throw new IllegalStateException("Unexpected test package");
+            context.grantUriPermission(testPackage.substring(0, testPackage.length() - 5), tree,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION |
                 Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
             setResultCode(Activity.RESULT_OK);

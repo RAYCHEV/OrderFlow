@@ -4,6 +4,7 @@ import android.content.Context
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import androidx.room.Room
+import androidx.room.testing.MigrationTestHelper
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -48,6 +49,35 @@ class StorageDatabaseTest {
             DocumentsContract.getDocumentId(test.uri)).toString()
         TestStorageGrants.grant(context, selectedTree)
         return selectedTree
+    }
+
+    @Test fun migrationsPreserveOrdersPendingWorkAndNormalizeNumbers() {
+        val name = "photo-migration-${UUID.randomUUID()}.db"
+        val helper = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), OrderDatabase::class.java)
+        try {
+            helper.createDatabase(name, 1).use { old ->
+                old.execSQL("INSERT INTO orders (`key`, orderNumber, isDeveloper, updatedAtUtc) VALUES ('prod:Ord123', 'Ord123', 0, 42)")
+                old.execSQL("INSERT INTO pending_operations (eventId, eventJson, photoPath) VALUES ('legacy', '{}', '/private/older.jpg')")
+            }
+            helper.runMigrationsAndValidate(name, 3, true, OrderDatabase.MIGRATION_1_2, OrderDatabase.MIGRATION_2_3).use { upgraded ->
+                upgraded.query("SELECT orderNumber, normalizedNumber, summaryReady FROM orders").use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals("Ord123", it.getString(0))
+                    assertEquals("ord123", it.getString(1))
+                    assertEquals(0, it.getInt(2))
+                }
+                upgraded.query("SELECT photoPath FROM pending_operations").use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals("/private/older.jpg", it.getString(0))
+                }
+                upgraded.query("SELECT COUNT(*) FROM photo_jobs").use {
+                    assertTrue(it.moveToFirst())
+                    assertEquals(0, it.getInt(0))
+                }
+            }
+        } finally {
+            context.deleteDatabase(name)
+        }
     }
 
     @Test fun roomKeepsHistoryAfterReopenAndDeduplicatesUuid() = runBlocking {

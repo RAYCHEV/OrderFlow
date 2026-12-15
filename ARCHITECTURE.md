@@ -12,6 +12,7 @@ OrderFlow is a single Android application module in `android/app`, with package 
 | `ui/CameraScreen.kt` | Camera permission, CameraX preview/capture, offline ML Kit barcode analyzer, camera cleanup |
 | `ui/AppViewModel.kt` | MVVM presentation state, navigation/access checks, asynchronous command handling, paging and user messages |
 | `data/AppRepository.kt` | Serialized application use cases, employee/session validation, durable operation recovery, shared import and local audit correlation |
+| `data/PhotoQueue.kt`, `data/PhotoProcessing.kt` | Private camera spool, serial photo processing, WorkManager recovery and coalesced reports |
 | `data/OrderDatabase.kt` | Room entities, DAO, and versioned local schema |
 | `data/SettingsStore.kt` | DataStore installation UUID, salted PIN verifier, failed-PIN delay, selected SAF tree, developer flag |
 | `data/OrderStorage.kt` | Production SAF and private developer file protocol, collision protection, verified immutable events/photos, derived order reports |
@@ -22,11 +23,11 @@ OrderFlow is a single Android application module in `android/app`, with package 
 | `core/EventCodec.kt` | Versioned JSON encoding/validation and safe order-number validation |
 | `core/Markdown.kt` | Deterministic device/order Markdown projections from persisted events |
 
-The UI invokes `AppActions`; it does not insert audit records or write order files. `AppRepository` is the central mutation boundary. Its coroutine mutex serializes actions and recovery within the installation. Room and file work use suspending APIs and IO dispatching; PIN derivation runs off the main thread. CameraX owns capture/analysis executors, and the analyzer closes each image after ML Kit completes.
+The UI invokes `AppActions`; it does not insert audit records or write order files. `AppRepository` is the central mutation boundary. Its coroutine mutex coordinates order mutations and report writes. Camera reservations and private staging use a separate lock so they can proceed during shared storage writes. Room and file work use suspending APIs and IO dispatching; PIN derivation runs off the main thread. CameraX owns capture/analysis executors, and the analyzer closes each image after ML Kit completes.
 
 ## Local database
 
-Database `orderflow.db`, Room schema version **1**, is new. There is no prior application schema to migrate. Schema JSON is exported under `android/app/schemas`; future changes must increment the version and provide explicit non-destructive migrations. No destructive migration fallback is configured.
+Database `orderflow.db` uses Room schema version **2**. The migration adds `photo_jobs` and preserves the existing tables and pending operations. Schema JSON is exported under `android/app/schemas`; future changes must increment the version and provide explicit non-destructive migrations. No destructive migration fallback is configured.
 
 | Table | Purpose | Important constraints/indexes |
 | --- | --- | --- |
@@ -35,7 +36,8 @@ Database `orderflow.db`, Room schema version **1**, is new. There is no prior ap
 | `orders` | Local production/developer order index | Key includes `prod:` or `dev:`; developer/updated-time index |
 | `order_events` | Imported and locally completed shared order event cache | Event UUID primary key; order/timestamp index |
 | `device_activity_events` | Authoritative history of this installation's successful activities | Event UUID primary key; production/test, time/date, employee, action, order indexes |
-| `pending_operations` | Durable serialized operation intent and retained-photo reference | Original operation UUID primary key |
+| `pending_operations` | Durable serialized order operation intent and retained-photo reference for imports and existing work | Original operation UUID primary key |
+| `photo_jobs` | Camera capture state, original event and session, private JPEG path, destination, and report status | Photo/event UUID primary key |
 
 The database has several kinds of data ownership. `order_events` and `orders` are reconstructable indexes of external shared history. Employee sessions, local employee registrations, pending intents, and device activity are private authoritative data. They must not be treated as a disposable order cache. Imported order events do not become device audit events.
 
@@ -80,7 +82,7 @@ The administrator selects a local folder through SAF. A persisted `content://` t
   <order-number>.md
 ```
 
-Order numbers are constrained to 1–64 ASCII letters/digits, `_`, and `-`. Device path segments and event UUIDs are validated. Each device owns its photo and event namespace. Numbering is monotonic over existing files in that namespace, and a final photo is reused on retry only if its digest matches the retained source. Another device can use `ord123-1.jpg` safely because its relative path is different.
+Order numbers are constrained to 1–64 ASCII letters/digits, `_`, and `-`. Device path segments and event UUIDs are validated. Each device owns its photo and event namespace. Numbering is monotonic over existing files in that namespace, and a final photo is reused on retry only if its digest matches the retained source. If the reserved name collides, the pending operation records a new name with its event UUID as a suffix before finalizing the photo.
 
 The event codec writes `schemaVersion: 1` JSON. Import verifies types, timestamps, timezone, identities, safe paths, UUID filename, device directory, order directory, and developer/production partition. Unsupported schema, malformed file, mismatched metadata, or conflicting UUID payload is surfaced as a diagnostic and skipped. Unknown temporary `.pending` files do not become successful events. The protocol validates structure and integrity of local retries; it does not provide digital signatures or authenticate an external event's claimed author.
 
@@ -92,20 +94,45 @@ Order Markdown is a disposable projection. The common `<order>.md` is convenient
 
 Shared-folder IO and Room cannot participate in a single atomic transaction. `PendingOperationEntity` bridges that boundary with a stable UUID and serialized original event; it also captures the selected tree URI and retained photo path so retry does not move an operation to a different folder.
 
-For a normal order action:
+Normal order actions persist an intent before shared writes. They recheck the employee session before publication, verify the immutable JSON, and update the order index and private activity in one Room transaction. A close blocked before publication leaves the order open. Following an interruption after publication, recovery verifies the original UUID and finishes the Room commit.
 
-1. Validate current employee/day and working order. Resolve prior pending work before accepting another mutation in the same partition.
-2. For a photo, copy the captured private-cache JPEG into private retained storage. Reserve its name in the operation intent.
-3. Persist the pending intent in Room before shared writes.
-4. Write photo/event content to temporary names, finish and verify the bytes, recheck the originating employee session immediately before finalization, then rename to final names. Final files are never deliberately overwritten. An existing final file is accepted only when it matches the original operation.
-5. In one Room transaction, index the completed shared event, record the matching private device event using the same UUID, update the active order context, and delete the pending intent.
-6. Delete the retained photo only after the commit. Regenerate order and device Markdown from persisted events.
+Camera capture uses a separate two-stage workflow:
 
-A process death after the shared write but before the Room transaction leaves the original pending intent. On recovery, the identical UUID/file is recognized, the transaction is retried, and no second action is performed. A Markdown failure after the transaction is diagnostic rather than an action failure. A failed write before completion creates no normal success event; it remains a recoverable pending action while its authorization is valid. If midnight or logout invalidates authorization before a final file exists, recovery abandons the unfinished intent and retained photo instead of completing an unauthorized action. If a final photo or event already exists from a successful pre-expiry operation, recovery verifies it and completes the audit even after the employee login has ended.
+1. Reserve a Room job with the order, device, employee and both session identifiers. CameraX writes a JPEG to a private spool. The app syncs the file, renames it to its staged name, and transitions the job to `QUEUED` before confirming capture. The queue accepts up to 12 unfinished photos and checks for 80 MiB of free private storage before capture.
+2. A single consumer allocates the sequential filename and persists it before writing. SAF receives a verified temporary file and then the final JPEG. The app writes the immutable event and commits the order index, private activity, and `SAVED` state together. Only then is the staged file eligible for cleanup.
+3. WorkManager and app startup recover queued work with the original identity and destination. Recovery reuses matching final bytes and the original event UUID. A failed job keeps its staged JPEG for **Retry photos**. Midnight prevents new reservations while accepted work retains its original attribution. Explicit order closure waits for accepted captures for that order.
+4. A separate pass regenerates Markdown after a quiet interval using the indexed immutable events. The report remains pending in Room until the order and private projections have been written.
 
 Login/logout and employee administration mutate local authoritative state and audit records in Room transactions. Settings live in DataStore, so storage/developer changes use a small durable intent and compare the persisted settings during recovery before writing success. Private expiry cannot wait for an external folder: the login is ended locally and its shared interruption event is queued.
 
 SAF does not promise atomic replacement across all providers. The storage adapter verifies temporary output, retains the previous report during replacement, and restores it when possible on failure. Immutable events plus retained pending intents are the recovery basis; a Markdown file is never the only history source. A production provider must actually support reliable local create/read/rename behavior.
+
+## Camera measurements
+
+An original Pixel 4a on Android 13 ran isolated debug builds against the same local test DocumentsProvider through SAF. Timings use `SystemClock.elapsedRealtimeNanos()` and the `OrderFlowPhotoTiming` tag. Per-photo values are medians for one five-shot run on each build.
+
+| Stage | Baseline | Queued capture |
+| --- | ---: | ---: |
+| CameraX bind / preview streaming | 99 / 688 ms | 100 / 688 ms |
+| Shutter to CameraX JPEG file callback | 439 ms | 422 ms |
+| Exposure start to JPEG file callback | 246 ms | 130 ms |
+| Private staging | 11 ms | 20 ms |
+| SAF JPEG write and verification | 104 ms | 78 ms |
+| Event JSON encoding and validation | 2.6 ms | 2.9 ms |
+| Immutable JSON publication, including encoding | 104 ms | 87 ms |
+| Room order and private activity commit | 22 ms | 24 ms |
+| Shutter to re-enabled capture | 442 ms | 445 ms |
+| Order Markdown rewrites | 5 | 1 |
+| Order Markdown render / total per rewrite | 8.6 / 187 ms | 30 / 213 ms |
+| Private activity Markdown per rewrite | 15 ms | 8 ms |
+| Five shots to last shutter-ready callback, including test input pacing | 3.93 s | 4.17 s |
+| Five shots to last Room commit | 4.17 s | 4.28 s |
+
+The JPEG callback includes camera readout, JPEG output, EXIF processing and local file IO. The test cannot isolate the hardware encoder. The existing build already released its shutter while fewer than five photos were buffered, but serialized staging, SAF, Room, and both Markdown exports. It also created and cleaned up capture files on the main thread. The Pixel reported CameraX ZSL unavailable. The updated mode stays at `MINIMIZE_LATENCY` with JPEG quality 92 and a measured 3264 × 2448 capture. CameraX writes the EXIF and the worker copies the original JPEG.
+
+With an additional 1.5 seconds on each SAF photo write, a seven-shot burst took **7.84 s → 5.03 s** to reach the last shutter-ready callback and **16.10 s → 13.64 s** to reach the last Room commit. These are local test-provider samples with a simulated write delay. External synchronization and production provider performance were outside the benchmark.
+
+In a separate process-death run, two of seven captures were saved and five were unfinished at termination. JobScheduler launched WorkManager recovery and all seven original photo IDs reached `SAVED` without reopening the Activity.
 
 ## Private device activity
 
@@ -115,6 +142,7 @@ Only local operations enter `device_activity_events`. Remote events populate ord
 <app-private files>/admin/activity/device-activity.md
 <app-private files>/developer/activity/device-activity.md
 <app-private files>/developer/orders/...
+<app-private files>/camera-spool/...
 <app-private files>/pending-photos/...
 <app-private databases>/orderflow.db
 <app-private files>/datastore/private_settings.preferences_pb
@@ -140,7 +168,7 @@ Potential future work should preserve the current ownership boundaries:
 
 - Add explicit Room migrations; do not discard the local audit table to rebuild an order cache.
 - Stream large report exports and incrementally import events for very large deployments.
-- Add photo preview, immutable note-correction/removal events, or pagination of an individual order timeline through repository operations.
+- Add immutable note-correction/removal events or pagination of an individual order timeline through repository operations.
 - If cryptographic provenance, central employee provisioning, or distributed edit locks become necessary, design those as explicit features rather than treating external folder sync as an authentication system.
 - Keep camera handling behind callbacks and keep time policy injectable. Do not put successful audit writes directly into UI click handlers.
 

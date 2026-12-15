@@ -42,7 +42,7 @@ Alternatively, copy the APK to the phone and allow installation from the applica
 2. In the admin dashboard, choose **Choose storage directory**. Select a local subfolder, such as `Documents/OrderFlow`, that your external synchronization application can synchronize. The selected provider must support creating, reading, and renaming files. Android may prohibit selecting entire storage roots or protected directories.
 3. Open **Employees** and register each employee's username and unique barcode. Employees may be edited or deactivated. Employee registration and PIN credentials are local to this installation; register employees separately on each phone.
 4. Lock the admin panel and choose **Scan employee barcode**. A registered, active barcode signs the employee in and displays **Welcome, {username}**.
-5. Create an order using letters, numbers, hyphens, or underscores, or search and open an existing order. Add optional initial notes, further notes, and camera photographs.
+5. Select **New order** and use letters, numbers, hyphens, or underscores for its number. Use text search or the **Recent orders** arrow to open an existing order. Add an optional initial note, further notes, and photos from the camera or gallery. Open saved photos from the order history.
 6. **Close order session** returns to the orders list while keeping the employee logged in. A cancelled session also preserves everything already saved. Orders can be reopened to start another working session. **Log out** ends the employee login explicitly.
 
 The PIN is stored as a salted PBKDF2 verifier, with a persisted delay after repeated incorrect attempts. Administration must be unlocked with the PIN; employee login and Developer Mode do not grant admin access. Leaving administration or backgrounding the application locks admin access, with an exception of at most two minutes for an administrator-initiated Android storage picker. A longer picker interaction requires fresh PIN authentication. No deep link grants administrator access. Keep the PIN safely: there is no recovery PIN or remote reset. Clearing app data or uninstalling resets the PIN and also deletes private employees, sessions, device history, and test data.
@@ -76,7 +76,7 @@ The administrator's SAF folder contains production orders only:
       <installation-device-id>.md
 ```
 
-Photos use numbered JPEG filenames inside a device namespace. This preserves readable numbering while preventing different phones from claiming the same shared path. Events have unique UUID filenames, are immutable after completion, and include the originating employee, employee ID, installation ID, model, UTC timestamp, recorded timezone, order, and working-session ID. Existing final event files and photographs are never deliberately overwritten; a conflicting payload is reported as an error.
+Photos use numbered JPEG filenames inside a device namespace, with a unique suffix if a photo name is already in use. Events have unique UUID filenames, are immutable after completion, and include the originating employee, employee ID, installation ID, model, UTC timestamp, recorded timezone, order, and working-session ID. A new order and its optional initial note are recorded together in the creation event.
 
 Room is the local index for shared order events. Foreground discovery runs about once a minute and on resume. **Refresh** discovers orders and events delivered into the folder by other software; creating or opening an order also imports available events. Order history merges events from all discovered devices. A malformed, incomplete, or mismatched event is skipped with an admin diagnostic, while valid history continues importing. Pending temporary files are not imported as completed events.
 
@@ -86,11 +86,9 @@ OrderFlow has no OneDrive integration and does not start a sync. Configure exter
 
 ## Reliable operations
 
-OrderFlow persists an operation intent before writing order files. A photograph is first retained privately for recovery. After the photograph, if applicable, and immutable JSON event are successfully finalized and verified, Room records the order event and this phone's corresponding device event in one transaction. The event UUID correlates both histories and deduplicates retries.
+OrderFlow confirms a camera capture once the JPEG and its queue entry have been saved privately. The shutter is then available while a background worker saves the JPEG and immutable JSON event to the order folder, indexes the event in Room and records the private device activity. The camera shows local captures, photos saving, saved photos, and failures. **Retry photos** is available from the camera, order, or orders list. The order report can remain pending after the photos themselves are saved.
 
-If a write or database commit fails after an action has started, the pending intent is retained. Restore folder access and use **Refresh**; do not repeat an action whose message says it was retained for retry. Recovery reuses the original UUID and verifies existing bytes, so it does not create another photo or repeat an already completed event. Private logout/expiration is committed immediately; the interrupted order's shared projection can be retried later. Authorization is checked again immediately before finalizing a new order event or photo. If midnight passes during a slow write before anything has been finalized, the unfinished action is abandoned without a success record and another barcode scan is required. A photograph already finalized before expiry is preserved, and recovery finishes its corresponding audit instead of discarding it. Markdown generation failures do not undo successful work because reports can be regenerated.
-
-The diagnostics screen reports pending operations and recent storage/import errors. Diagnostic messages are bounded; persisted device activity history is not truncated by this policy.
+**Close order session** waits for all accepted photos on that order. Manual logout and midnight end the employee session as usual. Previously accepted captures continue with their original employee, device and order session. Restore the original folder and retry if shared storage becomes unavailable. The cache of order history can be refreshed independently of the private photo queue.
 
 ## Admin Device Activity Log
 

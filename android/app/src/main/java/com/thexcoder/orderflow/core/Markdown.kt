@@ -30,15 +30,22 @@ object DeviceActivityMarkdownExporter {
 object OrderMarkdownExporter {
     fun render(orderNumber: String, events: List<ActivityEvent>): String = buildString {
         val number = validateOrderNumber(orderNumber)
+        val history = events.filter { it.orderNumber == number }.sortedWith(eventOrder)
         appendLine("# OrderFlow - Order ${markdown(number)}")
         appendLine()
+        history.firstOrNull { it.eventType == EventType.ORDER_CREATED.name }?.let { creation ->
+            appendLine("- Created: ${formatTimestamp(creation.timestampUtc, creation.timezoneId)}")
+            appendLine("- Creator: ${markdown(creation.username ?: "Unknown")}")
+            appendLine("- Creation device: ${markdown(creation.deviceModel)} (${markdown(creation.deviceId)})")
+            appendLine()
+        }
         appendLine("Generated from immutable JSON events. Shared-folder discovery may reveal additional events later.")
         appendLine()
-        appendEvents(events.filter { it.orderNumber == number }.sortedWith(eventOrder))
+        appendEvents(history, showPhotos = true)
     }
 }
 
-private fun StringBuilder.appendEvents(events: List<ActivityEvent>) {
+private fun StringBuilder.appendEvents(events: List<ActivityEvent>, showPhotos: Boolean = false) {
     if (events.isEmpty()) {
         appendLine("No activity has been recorded.")
         return
@@ -68,7 +75,12 @@ private fun StringBuilder.appendEvents(events: List<ActivityEvent>) {
         appendLine("- Device ID: ${markdown(event.deviceId)}")
         event.orderNumber?.let { appendLine("- Order: ${markdown(it)}") }
         event.orderSessionId?.let { appendLine("- Order session: ${markdown(it)}") }
-        event.photoFilename?.let { appendLine("- File: ${markdown(it)}") }
+        event.photoFilename?.let { path ->
+            appendLine("- File: ${markdown(path)}")
+            if (showPhotos && path.matches(Regex("photos/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+\\.jpg"))) {
+                appendLine("  ![Order photograph]($path)")
+            }
+        }
         event.detectedAtUtc?.let { appendLine("- Detected at UTC: ${Instant.ofEpochMilli(it)}") }
         event.details?.let { details ->
             appendLine("- Details:")

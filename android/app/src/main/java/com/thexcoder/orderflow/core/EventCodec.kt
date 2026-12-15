@@ -19,7 +19,7 @@ import kotlinx.serialization.json.put
 fun validateOrderNumber(value: String): String {
     val result = value.trim()
     require(result.matches(Regex("[A-Za-z0-9_-]{1,64}"))) {
-        "Order number must contain 1–64 letters, numbers, underscores or hyphens."
+        "Order number is invalid. Enter 1–64 letters, numbers, underscores or hyphens."
     }
     return result
 }
@@ -101,7 +101,7 @@ object EventCodec {
                 "Only an order photo event may reference a photo."
             }
             val prefix = "photos/${event.deviceId}/${event.orderNumber}-"
-            require(Regex("${Regex.escape(prefix)}[1-9][0-9]*\\.jpg").matches(filename)) {
+            require(Regex("${Regex.escape(prefix)}[1-9][0-9]*(?:-[a-f0-9]{32})?\\.jpg").matches(filename)) {
                 "Photo path does not match its device and order."
             }
         }
