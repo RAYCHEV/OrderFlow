@@ -12,11 +12,11 @@ import com.thexcoder.orderflow.data.PhotoJob
 
 enum class Screen {
     LOGIN, ORDERS, ORDER, ADMIN_PIN, ADMIN, EMPLOYEES, EMPLOYEE_EDITOR, EMPLOYEE_SCANNER,
-    ACTIVITY, DIAGNOSTICS, SCANNER, CAMERA;
+    ACTIVITY, DIAGNOSTICS, DATAVERSE, SCANNER, CAMERA;
 
     val requiresAdmin: Boolean
         get() = this == ADMIN || this == EMPLOYEES || this == EMPLOYEE_EDITOR ||
-            this == EMPLOYEE_SCANNER || this == ACTIVITY || this == DIAGNOSTICS
+            this == EMPLOYEE_SCANNER || this == ACTIVITY || this == DIAGNOSTICS || this == DATAVERSE
 }
 
 data class EmployeeDraft(

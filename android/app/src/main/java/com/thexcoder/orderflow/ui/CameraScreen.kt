@@ -33,6 +33,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.common.InputImage
 import com.thexcoder.orderflow.data.PhotoTiming
 import java.io.File
@@ -52,6 +53,7 @@ fun CameraScreen(
     barcodeSubject: String = "employee barcode",
     queueSize: Int = 0,
     onCapture: ((File, (Exception?) -> Unit) -> Unit, (String?) -> Unit) -> Unit = { _, _ -> },
+    barcodeFormats: List<Int> = emptyList(),
     photoStatus: @Composable () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -98,7 +100,7 @@ fun CameraScreen(
         return
     }
 
-    DisposableEffect(lifecycleOwner, previewView, scanning, singleBarcode) {
+    DisposableEffect(lifecycleOwner, previewView, scanning, singleBarcode, barcodeFormats) {
         val executor = Executors.newSingleThreadExecutor()
         val mainExecutor = ContextCompat.getMainExecutor(context)
         val initializing = PhotoTiming.now()
@@ -107,7 +109,11 @@ fun CameraScreen(
         }
         previewView.previewStreamState.observe(lifecycleOwner, streamObserver)
         val providerFuture = ProcessCameraProvider.getInstance(context)
-        val scanner = if (scanning) BarcodeScanning.getClient() else null
+        val scanner = if (!scanning) null else if (barcodeFormats.isEmpty()) BarcodeScanning.getClient() else {
+            val options = BarcodeScannerOptions.Builder()
+                .setBarcodeFormats(barcodeFormats.first(), *barcodeFormats.drop(1).toIntArray()).build()
+            BarcodeScanning.getClient(options)
+        }
         val nextBarcodeAt = AtomicLong(0L)
         var disposed = false
         var boundProvider: ProcessCameraProvider? = null

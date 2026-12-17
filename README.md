@@ -1,11 +1,11 @@
 # OrderFlow
 
-OrderFlow is an offline Android application for employee barcode login, order photographs and notes, shared-folder order history, and a private administrator device activity log.
+OrderFlow is an Android application for offline employee barcode login, order photographs and notes, shared-folder order history, and a private administrator device activity log. Administrators can also test a Microsoft Dataverse connection.
 
 - Package: `com.thexcoder.orderflow`
 - Android 10 or later (`minSdk 29`); Google Pixel 4a on Android 13 is supported by the SDK and APIs used.
 - Kotlin, Jetpack Compose / Material 3, MVVM, Room, DataStore, CameraX, bundled ML Kit barcode scanning, and Android Storage Access Framework (SAF).
-- No cloud account, OneDrive API, Internet permission, broad storage permission, or hardware device identifier is required. Barcode recognition works offline after installation.
+- Barcode recognition and local order workflows work offline after installation. The admin Dataverse feature uses Internet access and a Microsoft account.
 
 ## Build and install
 
@@ -16,7 +16,7 @@ cd android
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
-Gradle and Maven dependencies require network access on the first build; the installed application does not. Configure the SDK through Android Studio or an untracked `android/local.properties` containing `sdk.dir=/path/to/Android/sdk`.
+Gradle and Maven dependencies require network access on the first build. Configure the SDK through Android Studio or an untracked `android/local.properties` containing `sdk.dir=/path/to/Android/sdk`.
 
 For a synchronized workspace or CI, optionally pass `-Porderflow.buildRoot=/tmp/orderflow-build` to keep generated outputs outside the checkout. With that option, outputs and test reports are under `/tmp/orderflow-build/app/`. The supplied validated APK copies are in `android/dist/`.
 
@@ -46,6 +46,27 @@ Alternatively, copy the APK to the phone and allow installation from the applica
 6. **Close order session** returns to the orders list while keeping the employee logged in. A cancelled session also preserves everything already saved. Orders can be reopened to start another working session. **Log out** ends the employee login explicitly.
 
 The PIN is stored as a salted PBKDF2 verifier, with a persisted delay after repeated incorrect attempts. Administration must be unlocked with the PIN; employee login and Developer Mode do not grant admin access. Leaving administration or backgrounding the application locks admin access, with an exception of at most two minutes for an administrator-initiated Android storage picker. A longer picker interaction requires fresh PIN authentication. No deep link grants administrator access. Keep the PIN safely: there is no recovery PIN or remote reset. Clearing app data or uninstalling resets the PIN and also deletes private employees, sessions, device history, and test data.
+
+## Dataverse Phase 1
+
+1. Install the debug APK signed with the registered certificate `4WlfnKt26au3K0TH4L11FMq2T1M=`. If Conditional Access requires a broker or a compliant device, prepare the physical device using the tenant’s approved Microsoft Authenticator or Intune Company Portal enrollment.
+2. Open **Admin → Dataverse settings**. Enter the Entra **Tenant ID** and **Client ID** as GUIDs. Enter the HTTPS Dataverse organization URL, for example `https://yourorg.crm11.dynamics.com`. The corresponding regional `api` hostname also works. Save the configuration. The app registration must contain the Android redirect `msauth://com.thexcoder.orderflow/4WlfnKt26au3K0TH4L11FMq2T1M%3D` and consent for delegated Dynamics CRM `user_impersonation`. The account needs access to the environment and read privileges on the employee table.
+3. Select **Microsoft Sign In** and use `orderflow@wundagroup.com`. Complete any Microsoft MFA or Conditional Access prompts. The existing administrator background lock may ask for the PIN again when the browser or broker returns. Reopen **Dataverse settings** and verify the connected account.
+4. Select **Test connection**. Expect a successful WhoAmI response and the discovered employee entity-set name. Select **Test employee lookup** with the default `1111`, then try a known inactive number and a number that does not exist. Check the active, ineligible, and no-match results against the environment’s records. Try a known number with leading zeros if one is available.
+5. Relaunch OrderFlow, unlock Admin, and rerun **Test connection** to check silent token acquisition. Select **Microsoft Sign Out**, verify that the tests require sign-in again, and select **Clear diagnostics** to clear the recent results. An installed broker or browser can retain its own Microsoft session.
+6. Verify ordinary employee barcode login and order operations with the device offline.
+
+The integration makes read-only Dataverse Web API v9.2 requests to `GET /WhoAmI`, `GET /EntityDefinitions(LogicalName='wg_orderflowemployee')?$select=EntitySetName`, and `GET /{EntitySetName}` with an employee-number equality filter. Eligibility requires `statecode = 0`. Lookup leaves employee numbers as strings and reports outcomes without showing returned employee records in diagnostics.
+
+### Scan or transfer Dataverse settings
+
+In **Admin → Dataverse settings**, use **Scan** next to a field to read a QR code or Code 128 barcode containing that field’s value as plain text. You can edit the result before saving. Cancelling a scan or scanning an invalid value preserves the form.
+
+To provision another device, select **Show Configuration QR Code** on the device with saved settings. On the receiving device, unlock **Admin → Dataverse settings** and select **Scan Full Configuration**. The app validates all three fields before updating the form. Select **Save configuration**, review the values, and choose **Confirm and save**. Start Microsoft sign-in separately on the receiving device.
+
+The QR payload contains `type` (`orderflow-dataverse`), numeric `version` (`1`), `tenantId`, `clientId`, and `environmentUrl`. It carries only the public application configuration.
+
+Phase 1 supports the public Entra cloud and regional `*.dynamics.com` Dataverse organization URLs. It validates a single saved tenant, client and environment per installation. Changing a saved configuration signs the current Microsoft account out of OrderFlow before applying it. The app keeps only recent diagnostics in memory. The existing employee barcode workflow continues to use the local employee list.
 
 ## Daily employee sessions
 
@@ -148,7 +169,7 @@ cd android
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
-Core unit tests exercise barcode/event validation, salted PIN hashing, deterministic Markdown regeneration and ordering, and daily-session rules with fake clocks, including DST, restart, duplicate expiration inputs, timezone changes, and clock rollback. Instrumentation tests exercise Room persistence/deduplication, private developer files, production SAF through a test DocumentsProvider, imported shared events, collision handling, and UI access guards. An offline barcode instrumentation test decodes a real Test User QR bitmap with the bundled ML Kit model and asserts that the installed application has no Internet permission. Repository workflow tests cover the integrated login, administration, order, expiration, and recovery paths. Consult generated reports under `android/app/build/reports/`; the existence of test source files alone is not proof of an executed test run.
+Core unit tests exercise barcode/event validation, salted PIN hashing, deterministic Markdown regeneration and ordering, and daily-session rules with fake clocks, including DST, restart, duplicate expiration inputs, timezone changes, and clock rollback. Instrumentation tests exercise Room persistence/deduplication, private developer files, production SAF through a test DocumentsProvider, imported shared events, collision handling, and UI access guards. Barcode instrumentation tests decode real QR, Code 128, and Code 39 fixtures with the bundled ML Kit model. Run them on an offline emulator to verify scanning without network access. Dataverse tests use simulated responses and verify local MSAL initialization and redirect registration on Android. Repository workflow tests cover the integrated login, administration, order, expiration, and recovery paths. Consult generated reports under `android/app/build/reports/`; the existence of test source files alone is not proof of an executed test run.
 
 Physical-camera quality, real printed barcodes, third-party storage providers, external OneDrive synchronization, and Android background timing should be verified on deployment hardware. SDK compatibility and an emulator run do not replace a physical Pixel 4a check.
 

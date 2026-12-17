@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             BackHandler(enabled = state.screen !in setOf(Screen.LOGIN, Screen.ORDERS, Screen.CAMERA)) { viewModel.back() }
-            OrderFlowApp(state, viewModel)
+            OrderFlowApp(state, viewModel, viewModel)
         }
     }
     override fun onResume() { super.onResume(); viewModel.onResume() }

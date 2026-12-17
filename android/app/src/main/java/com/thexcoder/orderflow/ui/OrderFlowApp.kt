@@ -66,7 +66,7 @@ private val OrderFlowColors = lightColorScheme(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun OrderFlowApp(state: AppUiState, actions: AppActions) {
+fun OrderFlowApp(state: AppUiState, actions: AppActions, dataverseActions: DataverseActions? = null) {
     MaterialTheme(colorScheme = OrderFlowColors) {
         val dismissKeyboard = rememberKeyboardDismissal()
         LaunchedEffect(state.screen) { dismissKeyboard() }
@@ -88,6 +88,7 @@ fun OrderFlowApp(state: AppUiState, actions: AppActions) {
             Screen.EMPLOYEE_SCANNER -> "Scan barcode for employee"
             Screen.ACTIVITY -> "Device Activity Log"
             Screen.DIAGNOSTICS -> "Diagnostics"
+            Screen.DATAVERSE -> "Dataverse settings"
             Screen.SCANNER -> "Scan employee barcode"
             Screen.CAMERA -> "Add photograph"
         }
@@ -138,6 +139,7 @@ fun OrderFlowApp(state: AppUiState, actions: AppActions) {
                             )
                             Screen.ACTIVITY -> ActivityScreen(state, actions)
                             Screen.DIAGNOSTICS -> DiagnosticsScreen(state)
+                            Screen.DATAVERSE -> if (dataverseActions != null) DataverseScreen(dataverseActions)
                             Screen.SCANNER -> CameraScreen(true, state.busy, actions::loginBarcode, actions::back)
                             Screen.CAMERA -> CameraScreen(
                                 scanning = false,
@@ -365,7 +367,7 @@ private fun OrderSearch(
                     modifier = Modifier.width(48.dp).semantics { contentDescription = "Recent orders" },
                     contentPadding = PaddingValues(0.dp)
                 ) { Text("▼") }
-                OrderScanButton(enabled = !busy, onClick = { dismissKeyboard(); onScan() })
+                BarcodeScanButton(enabled = !busy, onClick = { dismissKeyboard(); onScan() })
             }
         }
         if (maxWidth < 340.dp || LocalDensity.current.fontScale > 1.2f) {
@@ -413,11 +415,11 @@ private fun OrderSearch(
 }
 
 @Composable
-private fun OrderScanButton(enabled: Boolean, onClick: () -> Unit) {
+internal fun BarcodeScanButton(enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.widthIn(min = 100.dp).height(72.dp),
+        modifier = modifier.widthIn(min = 100.dp).height(72.dp),
         shape = RoundedCornerShape(14.dp),
         contentPadding = PaddingValues(horizontal = 12.dp)
     ) {
@@ -485,7 +487,7 @@ private fun CreateOrderDialog(
                         modifier = Modifier.weight(1f), enabled = !state.busy,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next), singleLine = true
                     )
-                    OrderScanButton(enabled = !state.busy, onClick = { dismissKeyboard(); scanning = true })
+                    BarcodeScanButton(enabled = !state.busy, onClick = { dismissKeyboard(); scanning = true })
                 }
                 Text(
                     "Letters, numbers, hyphens and underscores; 1–64 characters.",
@@ -716,6 +718,7 @@ private fun AdminScreen(state: AppUiState, actions: AppActions) {
         MenuCard("Manage Employees", "Register barcodes, edit names, and deactivate access", onClick = { actions.navigate(Screen.EMPLOYEES) })
         MenuCard("Device Activity Log", "Private history for this Android installation", onClick = { actions.navigate(Screen.ACTIVITY) })
         MenuCard("Diagnostics", "Storage, pending operations, and import information", onClick = { actions.navigate(Screen.DIAGNOSTICS) })
+        MenuCard("Dataverse settings", "Microsoft account, environment, and employee lookup", onClick = { actions.navigate(Screen.DATAVERSE) })
         ElevatedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Orders folder", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)

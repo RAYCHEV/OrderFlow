@@ -1,6 +1,7 @@
 package com.thexcoder.orderflow.ui
 
 import android.app.Application
+import android.app.Activity
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
@@ -38,11 +39,13 @@ import java.time.LocalDate
 class AppViewModel internal constructor(
     application: Application,
     private val repository: AppRepository
-) : AndroidViewModel(application), AppActions {
+) : AndroidViewModel(application), AppActions, DataverseActions {
     constructor(application: Application) : this(application, (application as OrderFlowApplication).repository)
     private val sounds = SoundEffects(application)
     private val mutableState = MutableStateFlow(AppUiState())
     val state = mutableState.asStateFlow()
+    private val dataverse by lazy { (application as OrderFlowApplication).dataverseSettings }
+    override val dataverseState get() = dataverse.state
     @Volatile private var foreground = false
     @Volatile private var awaitingAdminPicker = false
     private var exportDeveloper = false
@@ -249,12 +252,27 @@ class AppViewModel internal constructor(
             Screen.SCANNER -> navigate(Screen.LOGIN)
             Screen.EMPLOYEE_SCANNER -> updateEmployeeFlow(Screen.EMPLOYEE_SCANNER) { it.copy(screen = Screen.EMPLOYEE_EDITOR) }
             Screen.EMPLOYEE_EDITOR -> updateEmployeeFlow(Screen.EMPLOYEE_EDITOR) { it.copy(screen = Screen.EMPLOYEES, employeeDraft = null) }
-            Screen.EMPLOYEES, Screen.ACTIVITY, Screen.DIAGNOSTICS -> navigate(Screen.ADMIN)
+            Screen.EMPLOYEES, Screen.ACTIVITY, Screen.DIAGNOSTICS, Screen.DATAVERSE -> navigate(Screen.ADMIN)
             Screen.ADMIN, Screen.ADMIN_PIN -> logoutAdmin()
             else -> Unit
         }
     }
     override fun authenticateAdmin(pin: String) = execute { repository.authenticateAdmin(pin); synchronize(Screen.ADMIN) }
+    override fun canUseDataverse() = foreground && repository.adminAccess.authenticated &&
+        state.value.screen == Screen.DATAVERSE
+
+    override fun refreshDataverse() { if (canUseDataverse()) dataverse.refresh() }
+    override fun saveDataverse(tenant: String, client: String, environment: String) {
+        if (canUseDataverse()) dataverse.save(tenant, client, environment)
+    }
+    override fun signInMicrosoft(activity: Activity) {
+        if (canUseDataverse()) dataverse.signIn(activity, ::canUseDataverse)
+    }
+    override fun signOutMicrosoft() { if (canUseDataverse()) dataverse.signOut() }
+    override fun testDataverseConnection() { if (canUseDataverse()) dataverse.testConnection() }
+    override fun testDataverseEmployee(number: String) { if (canUseDataverse()) dataverse.testEmployee(number) }
+    override fun clearDataverseDiagnostics() { if (canUseDataverse()) dataverse.clearDiagnostics() }
+
     override fun logoutAdmin() = execute { repository.logoutAdmin(); synchronize(if (mutableState.value.username == null) Screen.LOGIN else Screen.ORDERS) }
     override fun editEmployee(id: String?) = updateEmployeeFlow(Screen.EMPLOYEES) { state ->
         val draft = if (id == null) EmployeeDraft() else {
